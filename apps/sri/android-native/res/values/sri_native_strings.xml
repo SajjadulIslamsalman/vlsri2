@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sri_control_label">SRI AI screen control</string>
+    <string name="sri_control_description">Lets SRI AI operate TradingView and MetaTrader 5 on your screen when you ask it to by voice: open a chart, change the timeframe, draw lines. It works only inside those two apps and can never press Buy, Sell, Confirm, Close or Delete. Switch it off here at any time.</string>
+</resources>

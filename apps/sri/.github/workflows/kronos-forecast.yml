@@ -1,0 +1,101 @@
+name: Kronos forecast
+
+# Computes Kronos forecasts (sampled future candles) from the app's own closed candles and PUBLISHES them as a static file:
+# the `kronos-data` branch, file forecasts.json. The server-free phone app downloads that file directly, so no server is
+# involved. (Optional: it can also post them to the website's server; see server_url / KRONOS_INGEST_TOKEN below.)
+# Needs no secrets. The repository must be public for the app to read the file. See docs/KRONOS.md.
+on:
+  schedule:
+    - cron: "17 * * * *" # hourly; GitHub may start it a few minutes late
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "OPTIONAL: also post the forecasts to this server (https, no trailing slash; needs the secret KRONOS_INGEST_TOKEN). Leave empty for the server-free setup."
+        required: false
+        default: ""
+      assets:
+        description: "Comma separated assets"
+        required: false
+        default: "XAUUSD,BTCUSD,EURUSD"
+      tfs:
+        description: "Comma separated timeframes (1h and 4h are the sensible ones)"
+        required: false
+        default: "1h,4h"
+      model:
+        description: "Kronos-mini (fastest) / Kronos-small / Kronos-base"
+        required: false
+        default: "Kronos-small"
+      samples:
+        description: "Sampled futures per asset and timeframe"
+        required: false
+        default: "8"
+      dry_run:
+        description: "true = compute and print, do not publish"
+        required: false
+        default: "false"
+
+# the job pushes the kronos-data branch with the workflow's own token
+permissions:
+  contents: write
+
+concurrency:
+  group: kronos-forecast
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SERVER_URL: ${{ inputs.server_url || vars.SERVER_URL || '' }}
+      ASSETS: ${{ inputs.assets || vars.KRONOS_ASSETS || 'XAUUSD,BTCUSD,EURUSD' }}
+      TFS: ${{ inputs.tfs || vars.KRONOS_TFS || '1h,4h' }}
+      MODEL: ${{ inputs.model || 'Kronos-small' }}
+      SAMPLES: ${{ inputs.samples || '8' }}
+      DRY: ${{ inputs.dry_run || 'false' }}
+      KRONOS_INGEST_TOKEN: ${{ secrets.KRONOS_INGEST_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Candles from the app's own market-data code (no server needed)
+        run: node --experimental-strip-types tools/kronos/export-candles.ts --assets "$ASSETS" --tfs "$TFS" --limit 408 --out candles
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/kronos/requirements.txt
+      - name: Kronos code (MIT)
+        run: git clone --depth 1 https://github.com/shiyu-coder/Kronos.git Kronos
+      - name: Python packages
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r Kronos/requirements.txt -r tools/kronos/requirements.txt
+      - name: Cache the downloaded models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-kronos-${{ env.MODEL }}
+      - name: Forecast
+        run: |
+          ARGS=(--candles-dir candles --kronos-dir ./Kronos --model "$MODEL" --assets "$ASSETS" --tfs "$TFS" --samples "$SAMPLES")
+          if [ "$DRY" = "true" ]; then ARGS+=(--dry-run); else ARGS+=(--out forecasts.json); fi
+          # the website's server is optional: only when both its address and the token are set
+          if [ -n "$SERVER_URL" ] && [ -n "$KRONOS_INGEST_TOKEN" ]; then ARGS+=(--server "$SERVER_URL" --token "$KRONOS_INGEST_TOKEN"); fi
+          python tools/kronos/publish.py "${ARGS[@]}"
+      - name: Publish forecasts.json (branch kronos-data)
+        if: env.DRY != 'true'
+        run: |
+          set -euo pipefail
+          test -s forecasts.json
+          cp forecasts.json "$RUNNER_TEMP/forecasts.json"
+          git config user.name "kronos-bot"
+          git config user.email "kronos-bot@users.noreply.github.com"
+          # a fresh single commit every time: the branch holds only the latest file instead of growing by a commit an hour
+          git checkout --orphan kronos-publish
+          git rm -rf --quiet . || true
+          cp "$RUNNER_TEMP/forecasts.json" forecasts.json
+          git add forecasts.json
+          git commit --quiet -m "Kronos forecasts $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push --force origin HEAD:refs/heads/kronos-data
+          echo "Published: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/kronos-data/forecasts.json"

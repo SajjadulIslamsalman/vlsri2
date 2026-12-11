@@ -1,0 +1,154 @@
+name: Build Android APK
+# Run: GitHub -> Actions -> "Build Android APK" -> Run workflow.
+# The default build is SERVER-FREE: the phone fetches prices, candles, news and the calendar by itself, runs the analysis engine
+# on the device, and downloads/runs its own AI model. Nothing to host and no traffic bill. See docs/MOBILE_APP.md.
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "Leave EMPTY (recommended): the app runs with no server. Only to use a server instead: its address (https, no trailing slash). That also switches on closed-app push alerts, but all traffic then goes through that server."
+        required: false
+        default: ""
+      forecast_url:
+        description: "Server-free app only: where the Kronos forecasts file is. Leave empty to use this repository's `kronos-data` branch (made by the Kronos forecast workflow). Type off to hide forecasts."
+        required: false
+        default: ""
+      version_name:
+        description: "Version shown to users, e.g. 1.0.0"
+        required: false
+        default: "1.0.0"
+      llm_plugin:
+        description: "Optional. Exact version of the on-device AI plugin (@capgo/capacitor-llm), e.g. 8.2.4. Leave EMPTY to take the newest one that matches Capacitor. If the AI says it could not start the model, My Desk > SRI AI shows the plugin version it is using; trying another version here is the quickest way to test a different engine."
+        required: false
+        default: ""
+
+# Least privilege: this workflow only reads the repository (it never pushes, tags or publishes a release).
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      VITE_API_BASE: ${{ github.event.inputs.server_url }}
+      # public repositories only (raw.githubusercontent.com); a missing file just means "no forecast"
+      VITE_FORECAST_URL: ${{ github.event.inputs.forecast_url || format('https://raw.githubusercontent.com/{0}/kronos-data/forecasts.json', github.repository) }}
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm install
+      # saved into package.json of this temporary CI checkout only, so `cap add` registers every plugin
+      - run: npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/local-notifications @capacitor/app-launcher @capacitor/assets
+      # SRI AI Chat runs on the phone through Google's LiteRT-LM; the plugin's major version follows Capacitor's
+      - name: On-device AI engine
+        env:
+          LLM_PLUGIN: ${{ github.event.inputs.llm_plugin }}
+        run: |
+          MAJOR=$(node -p "require('@capacitor/core/package.json').version.split('.')[0]")
+          if [ -n "$LLM_PLUGIN" ]; then
+            npm install "@capgo/capacitor-llm@${LLM_PLUGIN}" || echo "::warning::the on-device AI plugin ${LLM_PLUGIN} could not be installed: the app is built without SRI AI Chat"
+          else
+            npm install "@capgo/capacitor-llm@^${MAJOR}" || npm install @capgo/capacitor-llm || echo "::warning::the on-device AI plugin could not be installed: the app is built without SRI AI Chat"
+          fi
+      - name: Google sign-in and closed-app push (need the GOOGLE_SERVICES_JSON secret)
+        env:
+          GSJ: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GSJ" ] || [ -f android-config/google-services.json ]; then
+            npm install @capacitor/push-notifications @capacitor-firebase/authentication firebase
+            echo "PUSH_ENABLED=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::no google-services.json (secret or android-config/): the app is built WITHOUT Google sign-in and closed-app signal push (email login and news alerts still work)."
+          fi
+      - run: npm run build
+        env: { CI: "true" }
+      - name: App icon
+        run: |
+          mkdir -p assets
+          convert public/icons/icon-512.png -resize 1024x1024 assets/icon-only.png || cp public/icons/icon-512.png assets/icon-only.png
+          cp assets/icon-only.png assets/icon-foreground.png
+          # solid dark background for the adaptive icon, written with plain python (the runner has no ImageMagick `convert`)
+          python3 - <<'PY'
+          import zlib, struct
+          W = H = 1024
+          raw = b"".join(b"\x00" + bytes([3, 3, 3]) * W for _ in range(H))
+          def chunk(t, d):
+              c = struct.pack(">I", len(d)) + t + d
+              return c + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+          open("assets/icon-background.png", "wb").write(png)
+          PY
+          test -s assets/icon-background.png
+      - run: npx cap add android
+      - name: Add Firebase config for push
+        if: env.PUSH_ENABLED == '1'
+        env:
+          GSJ: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GSJ" ]; then printf '%s' "$GSJ" > android/app/google-services.json; else cp android-config/google-services.json android/app/google-services.json; fi
+          python3 -c "import json;d=json.load(open('android/app/google-services.json'));print('google-services.json ok for', d['project_info']['project_id'])"
+      - name: Generate Android icons
+        run: npx capacitor-assets generate --android --iconBackgroundColor '#030303' --iconBackgroundColorDark '#030303' || echo "icon generation skipped, default icon used"
+      - name: Prepare signing and version
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ github.event.inputs.version_name }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key secrets found: building a DEBUG apk. It installs fine, but a later build cannot update it (uninstall first). Run the 'Create signing key' workflow once to fix this."
+          fi
+          node scripts/android-prepare.mjs
+      - run: npx cap sync android
+      # Voice that keeps going while TradingView / MetaTrader 5 is in front, and screen control (see android-native/ and docs/MOBILE_APP.md).
+      # Native code is the one part that cannot be checked before it is built, so it is installed on its own and, if the build fails
+      # WITH it, taken out again and the build repeated (last step below): you always get an APK.
+      - name: Native extras (voice outside the app, screen control)
+        id: native
+        continue-on-error: true
+        run: |
+          node scripts/android-native.mjs
+          echo "NATIVE=1" >> "$GITHUB_ENV"
+      - name: Build release APK and Play Store bundle
+        id: build_release
+        if: env.KEYSTORE_PATH != ''
+        continue-on-error: ${{ env.NATIVE == '1' }}
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: ./gradlew assembleRelease bundleRelease
+      - name: Build debug APK
+        id: build_debug
+        if: env.KEYSTORE_PATH == ''
+        continue-on-error: ${{ env.NATIVE == '1' }}
+        working-directory: android
+        run: ./gradlew assembleDebug
+      - name: Rebuild WITHOUT the native extras (the build with them failed)
+        if: env.NATIVE == '1' && (steps.build_release.outcome == 'failure' || steps.build_debug.outcome == 'failure')
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          echo "::warning::The build failed WITH the native extras (voice outside the app, screen control). Building again without them: the app works as before, minus those two features. Send me the Gradle error from the failed step above to fix them."
+          node scripts/android-native.mjs --remove
+          cd android
+          ./gradlew clean
+          if [ -n "$KEYSTORE_PATH" ]; then ./gradlew assembleRelease bundleRelease; else ./gradlew assembleDebug; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sri-ai-android
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

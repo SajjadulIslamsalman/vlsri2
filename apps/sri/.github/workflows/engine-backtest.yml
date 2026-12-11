@@ -1,0 +1,41 @@
+name: Engine backtest
+
+# Compares the OLD signal geometry (half-ATR stop, fixed 1R/2R/3R targets) with the CURRENT defaults (stop >= 1 ATR, targets in front
+# of structure from 1.5R, stronger bias, no counter-trend plans) on REAL candles, with each asset's typical spread charged on every
+# trade. The result table appears on the run's summary page. Needs no secrets and no server.
+# Read tools/backtest-compare.ts first: a few weeks of candles are a smoke test, not proof of an edge.
+on:
+  workflow_dispatch:
+    inputs:
+      assets:
+        description: "Comma separated assets"
+        required: false
+        default: "XAUUSD,EURUSD,GBPUSD,USDJPY,BTCUSD"
+      tfs:
+        description: "Comma separated timeframes"
+        required: false
+        default: "15m,1h"
+      target:
+        description: "Which take-profit counts as a win (1, 2 or 3)"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Run the comparison on real candles
+        run: node --experimental-strip-types tools/backtest-compare.ts --assets "${{ inputs.assets }}" --tfs "${{ inputs.tfs }}" --target "${{ inputs.target }}" --out report.md
+      - name: Show the table on the summary page
+        run: cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-backtest-report
+          path: report.md

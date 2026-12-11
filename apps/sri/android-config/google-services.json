@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1033497842258",
+    "project_id": "sri-quant-ai",
+    "storage_bucket": "sri-quant-ai.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1033497842258:android:45dafc315662f78ee5458b",
+        "android_client_info": {
+          "package_name": "sri.quant.terminal"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1033497842258-t6mienvt4qliboa2scs0ug19502jmdgu.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAcuuBLIriOuoumOjq-B5r63hO0-Us00Q4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1033497842258-t6mienvt4qliboa2scs0ug19502jmdgu.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

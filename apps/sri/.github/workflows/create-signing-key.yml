@@ -1,0 +1,40 @@
+name: Create signing key
+# Run this ONCE. It makes the key that signs every release, so updates install over older versions.
+on: workflow_dispatch
+
+# Least privilege: this workflow only reads the repository (it never pushes, tags or publishes a release).
+permissions:
+  contents: read
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Generate
+        run: |
+          PASS=$(openssl rand -hex 16)
+          keytool -genkeypair -v -keystore release.keystore -alias sri -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PASS" -keypass "$PASS" -dname "CN=SRI AI, O=SRI, C=BD"
+          {
+            echo "Create three repository secrets (Settings -> Secrets and variables -> Actions -> New repository secret):"
+            echo ""
+            echo "KEYSTORE_PASSWORD = $PASS"
+            echo "KEY_ALIAS         = sri"
+            echo "KEYSTORE_BASE64   = (the single long line inside keystore.base64.txt)"
+            echo ""
+            echo "For Google sign-in add this fingerprint in Firebase (Project settings -> Your apps -> Android -> Add fingerprint):"
+            keytool -list -v -keystore release.keystore -alias sri -storepass "$PASS" | grep -E "SHA1|SHA256"
+            echo ""
+            echo "Keep release.keystore and this password somewhere safe too: if the key is lost you can never update the app."
+          } > README-SECRETS.txt
+          base64 -w0 release.keystore > keystore.base64.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signing-key-keep-private
+          path: |
+            release.keystore
+            keystore.base64.txt
+            README-SECRETS.txt
+          retention-days: 1

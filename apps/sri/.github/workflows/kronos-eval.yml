@@ -1,0 +1,71 @@
+name: Kronos evaluation
+
+# Does Kronos beat a coin flip on YOUR assets? Replays history from the app's closed candles and prints a table
+# (also shown on the run's summary page). Run this before trusting the forecast. See docs/KRONOS.md.
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "OPTIONAL: take the candles from this server (https, no trailing slash) instead of the app's own market-data code. Leave empty for the server-free setup."
+        required: false
+        default: ""
+      assets:
+        description: "Comma separated assets"
+        required: false
+        default: "XAUUSD,BTCUSD,EURUSD"
+      tfs:
+        description: "Comma separated timeframes"
+        required: false
+        default: "1h"
+      model:
+        description: "Kronos-mini (fastest) / Kronos-small / Kronos-base"
+        required: false
+        default: "Kronos-small"
+      points:
+        description: "Past points to test per asset and timeframe (more = slower but more reliable)"
+        required: false
+        default: "40"
+
+# Least privilege: this workflow only reads the repository (it never pushes, tags or publishes a release).
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Candles from the app's own market-data code (no server needed)
+        run: node --experimental-strip-types tools/kronos/export-candles.ts --assets "${{ inputs.assets }}" --tfs "${{ inputs.tfs }}" --limit 500 --out candles
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/kronos/requirements.txt
+      - name: Kronos code (MIT)
+        run: git clone --depth 1 https://github.com/shiyu-coder/Kronos.git Kronos
+      - name: Python packages
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r Kronos/requirements.txt -r tools/kronos/requirements.txt
+      - name: Cache the downloaded models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-kronos-${{ inputs.model }}
+      - name: Evaluate
+        run: |
+          SRC=(--candles-dir candles)
+          if [ -n "${{ inputs.server_url }}" ]; then SRC=(--server "${{ inputs.server_url }}"); fi
+          python tools/kronos/evaluate.py "${SRC[@]}" --kronos-dir ./Kronos --model "${{ inputs.model }}" \
+            --assets "${{ inputs.assets }}" --tfs "${{ inputs.tfs }}" --points "${{ inputs.points }}" --out kronos_report.md
+          cat kronos_report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kronos-report
+          path: |
+            kronos_report.md
+            kronos_report.json

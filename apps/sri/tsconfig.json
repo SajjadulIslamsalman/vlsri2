@@ -1,0 +1,54 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "strict": false,
+    "paths": {
+      "@luxalgo/vela": [
+        "../../dist/index.d.ts"
+      ],
+      "@luxalgo/vela/workspace": [
+        "../../dist/workspace.d.ts"
+      ],
+      "@luxalgo/vela/plugin": [
+        "../../dist/plugin.d.ts"
+      ],
+      "@luxalgo/vela/widget": [
+        "../../dist/widget.d.ts"
+      ],
+      "@luxalgo/vela/ui": [
+        "../../dist/ui.d.ts"
+      ],
+      "@luxalgo/vela/providers/*": [
+        "../../dist/providers/*.d.ts"
+      ],
+      "@luxalgo/vela/locales/*": [
+        "../../dist/locales/*.d.ts"
+      ]
+    },
+    "strictNullChecks": true
+  },
+  "include": [
+    "src",
+    "server.ts",
+    "tests",
+    "vite.config.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/db/drizzle.config.ts"
+  ]
+}

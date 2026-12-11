@@ -1,0 +1,3 @@
+# Only what these small scripts need beyond Kronos itself (Kronos' own requirements.txt is installed by the workflows).
+pandas
+numpy
